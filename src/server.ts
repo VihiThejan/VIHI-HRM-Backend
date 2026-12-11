@@ -84,30 +84,40 @@ let wsServer: TimeTrackingWebSocketServer | null = null;
 
 
 // Middleware
-// CORS configuration - support multiple origins
-const allowedOrigins = process.env.CORS_ORIGIN
-  ? process.env.CORS_ORIGIN.split(',').map(origin => origin.trim())
-  : ['http://localhost:3000', 'https://vihi-hrm-core.pages.dev', 'https://staff.vihiitsolutions.com', 'http://localhost:5173'];
+// CORS configuration - merge built-in origins with CORS_ORIGIN env variable
+const defaultOrigins = [
+  'http://localhost:3000',
+  'http://localhost:5173',
+  'https://vihi-hrm-core.pages.dev',
+  'https://staff.vihiitsolutions.com',
+];
 
-// Apply CORS before other middleware
-app.use(cors({
+const envOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map(origin => origin.trim().replace(/\/$/, '')).filter(Boolean)
+  : [];
+
+const allowedOrigins = Array.from(new Set([...defaultOrigins, ...envOrigins]));
+
+const corsOptions: cors.CorsOptions = {
   origin: (origin, callback) => {
     // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
 
+    const normalizedOrigin = origin.replace(/\/$/, '');
+
     // Check if origin is in allowed list
-    if (allowedOrigins.indexOf(origin) !== -1) {
+    if (allowedOrigins.includes(normalizedOrigin)) {
       return callback(null, true);
     }
 
     // In development, allow localhost and local network IPs
     if (process.env.NODE_ENV === 'development') {
       // Allow localhost with any port
-      if (origin.match(/^http:\/\/localhost:\d+$/)) {
+      if (normalizedOrigin.match(/^http:\/\/localhost:\d+$/)) {
         return callback(null, true);
       }
       // Allow local network IPs (192.168.x.x, 10.x.x.x, 172.16-31.x.x)
-      if (origin.match(/^http:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+):\d+$/)) {
+      if (normalizedOrigin.match(/^http:\/\/(192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+):\d+$/)) {
         return callback(null, true);
       }
     }
@@ -118,7 +128,11 @@ app.use(cors({
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept']
-}));
+};
+
+// Apply CORS and preflight handling before other middleware
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Security headers (after CORS)
 app.use(helmet({
@@ -133,9 +147,6 @@ app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
 // Rate limiting (after CORS)
 app.use('/api', rateLimiter);
-
-// Handle preflight requests AFTER rate limiting
-app.options('*', cors());
 
 // Health check
 app.get('/health', (req: Request, res: Response) => {
